@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -109,7 +110,6 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
         MeterDescriptors.Loads.Add(1, secretIdTag);
 
         ILogger? logger = null;
-        var published = false;
 
         try
         {
@@ -119,25 +119,18 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             activity?.SetTag(VersionIdTagName, secret.VersionId);
 
             var data = secretProcessor.GetConfigurationData(Source, secret.Value);
-            if (!IsDisposed)
-            {
-                PublishData(versionId: secret.VersionId, data: data);
-                published = true;
+            PublishData(versionId: secret.VersionId, data: data);
 
-                OnReload();
+            OnReload();
 
-                activity?
-                    .AddEvent(new ActivityEvent("loaded"))
-                    .SetStatus(ActivityStatusCode.Ok, "Secret loaded");
+            activity?
+                .AddEvent(new ActivityEvent("loaded"))
+                .SetStatus(ActivityStatusCode.Ok, "Secret loaded");
 
-                logger.SecretLoaded(secretName, secret.VersionId);
+            logger.SecretLoaded(secretName, secret.VersionId);
 
-                // requires initial load to succeed (even when secret is optional)
-                _watcher?.EnsureStarted(this);
-            }
-        }
-        catch (Exception) when (IsDisposed)
-        {
+            // requires initial load to succeed (even when secret is optional)
+            _watcher?.EnsureStarted(this);
         }
         catch (Exception ex)
         {
@@ -150,8 +143,6 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             logger?.FailedToLoadSecret(ex, secretName);
             HandleException(ex, Source.OnLoadException);
         }
-
-        ObjectDisposedException.ThrowIf(!published && IsDisposed, this);
     }
 
     /// <inheritdoc/>
@@ -189,16 +180,16 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             logger = Source.LoggerFactory.CreateLogger<SecretsManagerConfigurationProvider>();
 
             var secret = FetchSecret(secretName, secretVersion);
+            if (IsDisposed)
+            {
+                return;
+            }
+
             activity?.SetTag(VersionIdTagName, secret.VersionId);
 
             var currentVersionId = Volatile.Read(ref _currentSecretVersionId);
             if (string.Equals(secret.VersionId, currentVersionId, StringComparison.Ordinal))
             {
-                if (IsDisposed)
-                {
-                    return;
-                }
-
                 MeterDescriptors.ReloadsSkipped.Add(1, secretIdTag);
 
                 activity?
@@ -210,12 +201,6 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             }
 
             var data = secretProcessor.GetConfigurationData(Source, secret.Value);
-            if (IsDisposed)
-            {
-                return;
-            }
-
-            var previousVersionId = currentVersionId;
             PublishData(versionId: secret.VersionId, data: data);
             OnReload();
 
@@ -225,9 +210,9 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
                 .AddEvent(new ActivityEvent("reloaded"))
                 .SetStatus(ActivityStatusCode.Ok, "Secret reloaded");
 
-            logger.SecretRefreshed(secretName, previousVersionId ?? "N/A", secret.VersionId);
+            logger.SecretRefreshed(secretName, currentVersionId ?? "N/A", secret.VersionId);
         }
-        catch (Exception) when (IsDisposed)
+        catch (OperationCanceledException) when (_disposeCts.IsCancellationRequested)
         {
         }
         catch (Exception ex)
@@ -268,6 +253,7 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
         }
     }
 
+    [SuppressMessage("ReSharper", "AccessToDisposedClosure", Justification = "Task is blocked, disposing cts is safe")]
     private SecretValue FetchSecret(string secretName, SecretVersion? secretVersion)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);

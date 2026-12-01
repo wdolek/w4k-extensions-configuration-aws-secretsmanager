@@ -253,41 +253,6 @@ public class SecretsManagerConfigurationProviderDisposalShould
     }
 
     [Test]
-    public async Task ThrowObjectDisposedWithoutInnerExceptionWhenDisposedDuringLoad()
-    {
-        // arrange
-        var fetchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var loadErrors = 0;
-
-        var client = new FakeSecretsClient(async (_, ct) =>
-        {
-            fetchEntered.TrySetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
-            return FirstSecret;
-        });
-
-        var source = new SecretsManagerConfigurationSource
-        {
-            SecretName = "le-secret",
-            SecretsManager = client,
-            OnLoadException = _ => Interlocked.Increment(ref loadErrors),
-        };
-
-        var provider = new SecretsManagerConfigurationProvider(source);
-        var loadTask = Task.Run(provider.Load);
-        await fetchEntered.Task.WaitAsync(HangGuard);
-
-        // act
-        provider.Dispose();
-        var ex = await Assert.That(async () => await loadTask.WaitAsync(HangGuard)).ThrowsExactly<ObjectDisposedException>();
-
-        // assert
-        await Assert.That(ex!.InnerException).IsNull();
-        await Assert.That(loadErrors).IsEqualTo(0);
-        await Assert.That(provider.CurrentVersionId).IsNull();
-    }
-
-    [Test]
     public async Task ExposeAndDisposePollingWatcherConfiguredViaBuilderEvenWhenNeverStarted()
     {
         // arrange
@@ -325,99 +290,90 @@ public class SecretsManagerConfigurationProviderDisposalShould
     }
 
     [Test]
-    public async Task ReturnNormallyWhenReloadNotificationDisposesAndThrowsDuringLoad()
-    {
-        // arrange
-        var watcher = new WatcherLifetimeShould.RecordingWatcher();
-        var client = new FakeSecretsClient((_, _) => Task.FromResult(FirstSecret));
-        var source = new SecretsManagerConfigurationSource
-        {
-            SecretName = "le-secret",
-            SecretsManager = client,
-            ConfigurationWatcher = watcher,
-        };
-
-        var provider = new SecretsManagerConfigurationProvider(source);
-        _ = provider.GetReloadToken().RegisterChangeCallback(
-            _ =>
-            {
-                provider.Dispose();
-                throw new InvalidOperationException("notification failed");
-            },
-            null);
-
-        // act
-        await Assert.That(() => provider.Load()).ThrowsNothing();
-
-        // assert
-        await Assert.That(provider.CurrentVersionId).IsEqualTo(FirstSecret.VersionId);
-        await Assert.That(provider.TryGet("Key", out var value)).IsTrue();
-        await Assert.That(value).IsEqualTo("one");
-        await Assert.That(watcher.StartCalls).IsEqualTo(0);
-    }
-
-    [Test]
-    public async Task ThrowCleanProviderObjectDisposedWhenFetchThrowsExternalObjectDisposedAfterDispose()
+    public async Task SkipPublishingWhenReloadFetchCompletesAfterDispose()
     {
         // arrange
         var fetchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFetch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var loadErrors = 0;
 
-        var client = new FakeSecretsClient(async (_, _) =>
+        var client = new FakeSecretsClient(async (call, _) =>
         {
+            if (call == 1)
+            {
+                return FirstSecret;
+            }
+
             fetchEntered.TrySetResult();
             await releaseFetch.Task.WaitAsync(HangGuard);
-            throw new ObjectDisposedException("AmazonSecretsManagerClient", new InvalidOperationException("inner"));
+            return SecondSecret;
         });
 
         var source = new SecretsManagerConfigurationSource
         {
             SecretName = "le-secret",
             SecretsManager = client,
-            OnLoadException = _ => Interlocked.Increment(ref loadErrors),
         };
 
         var provider = new SecretsManagerConfigurationProvider(source);
-        var loadTask = Task.Run(provider.Load);
+        provider.Load();
+        var reloadToken = provider.GetReloadToken();
+
+        var reloadTask = Task.Run(provider.Reload);
         await fetchEntered.Task.WaitAsync(HangGuard);
 
         // act
         provider.Dispose();
         releaseFetch.SetResult();
-        var ex = await Assert.That(async () => await loadTask.WaitAsync(HangGuard)).ThrowsExactly<ObjectDisposedException>();
+        await reloadTask.WaitAsync(HangGuard);
 
         // assert
-        await Assert.That(ex!.ObjectName).IsEqualTo(typeof(SecretsManagerConfigurationProvider).FullName);
-        await Assert.That(ex.InnerException).IsNull();
-        await Assert.That(loadErrors).IsEqualTo(0);
+        await Assert.That(provider.CurrentVersionId).IsEqualTo(FirstSecret.VersionId);
+        await Assert.That(reloadToken.HasChanged).IsFalse();
+        await Assert.That(provider.TryGet("Key", out var value)).IsTrue();
+        await Assert.That(value).IsEqualTo("one");
     }
 
     [Test]
-    public async Task ThrowObjectDisposedWhenOnLoadExceptionDisposesAndIgnoresFailure()
+    public async Task NotSwallowNonCancellationExceptionDuringReloadWhenDisposed()
     {
         // arrange
-        SecretsManagerConfigurationProvider? provider = null;
+        var fetchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFetch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reloadErrors = 0;
+
+        var client = new FakeSecretsClient(async (call, _) =>
+        {
+            if (call == 1)
+            {
+                return FirstSecret;
+            }
+
+            fetchEntered.TrySetResult();
+            await releaseFetch.Task.WaitAsync(HangGuard);
+            throw new InvalidOperationException("unexpected failure");
+        });
+
         var source = new SecretsManagerConfigurationSource
         {
             SecretName = "le-secret",
-            SecretsManager = new FakeSecretsClient((_, _) => throw new ResourceNotFoundException("missing")),
-            OnLoadException = ctx =>
-            {
-                provider!.Dispose();
-                ctx.Ignore = true;
-            },
+            SecretsManager = client,
+            OnReloadException = _ => Interlocked.Increment(ref reloadErrors),
         };
 
-        provider = new SecretsManagerConfigurationProvider(source);
+        var provider = new SecretsManagerConfigurationProvider(source);
+        provider.Load();
+
+        var reloadTask = Task.Run(provider.Reload);
+        await fetchEntered.Task.WaitAsync(HangGuard);
 
         // act
-        var ex = await Assert.That(() => provider.Load()).ThrowsExactly<ObjectDisposedException>();
+        provider.Dispose();
+        releaseFetch.SetResult();
+        var ex = await Assert.That(async () => await reloadTask.WaitAsync(HangGuard)).ThrowsExactly<SecretRetrievalException>();
 
         // assert
-        await Assert.That(ex!.ObjectName).IsEqualTo(typeof(SecretsManagerConfigurationProvider).FullName);
-        await Assert.That(ex.InnerException).IsNull();
-        await Assert.That(provider.CurrentVersionId).IsNull();
+        await Assert.That(ex!.InnerException).IsTypeOf<InvalidOperationException>();
+        await Assert.That(reloadErrors).IsEqualTo(1);
     }
 
     [Test]
