@@ -70,7 +70,7 @@ service provider. Because `SecretsManagerConfigurationProvider` was not
 
 ## Consequences
 
-- Disposing a configuration root or host stops polling immediately and disposes
+- Disposing a configuration root or host stops polling and disposes
   library-created timers.
 - Public API addition is limited to `IDisposable` / `Dispose()` on
   `SecretsManagerConfigurationProvider`; `IConfigurationWatcher`,

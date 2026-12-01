@@ -222,10 +222,11 @@ public class SecretsManagerConfigurationProviderDisposalShould
         });
 
         Task? worker = null;
+        var stopJoinedWorker = false;
         var watcher = new WatcherLifetimeShould.RecordingWatcher
         {
             OnStart = p => worker = Task.Run(p.Reload),
-            OnStop = () => worker!.Wait(HangGuard),
+            OnStop = () => stopJoinedWorker = worker!.Wait(HangGuard),
         };
 
         var source = new SecretsManagerConfigurationSource
@@ -245,6 +246,7 @@ public class SecretsManagerConfigurationProviderDisposalShould
         await worker!.WaitAsync(HangGuard);
 
         // assert
+        await Assert.That(stopJoinedWorker).IsTrue();
         await Assert.That(reloadErrors).IsEqualTo(0);
         await Assert.That(watcher.StopCalls).IsEqualTo(1);
         await Assert.That(provider.CurrentVersionId).IsEqualTo(FirstSecret.VersionId);
