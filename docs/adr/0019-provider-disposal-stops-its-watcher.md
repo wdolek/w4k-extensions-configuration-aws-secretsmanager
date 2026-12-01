@@ -23,50 +23,58 @@ service provider. Because `SecretsManagerConfigurationProvider` was not
   already disposed; without `OnReloadException`, the exception escaped on a
   timer thread and terminated the process.
 
-Separately, `WithPollingWatcher(...)` instantiated `SecretsManagerPollingWatcher`
-eagerly on the non-disposable `SecretsManagerConfigurationSource`, leaving no
-clean owner for the `IDisposable` watcher instance.
-
 ## Decision
 
 - **`SecretsManagerConfigurationProvider` implements `IDisposable`.** Disposing
   the provider cancels any in-flight secret fetch and releases its watcher.
-- **Polling watchers are created via an internal factory, not on the source.**
-  `WithPollingWatcher(...)` validates its arguments and records a factory on
-  `SecretsManagerConfigurationSource`. The watcher instance is created when the
-  provider is constructed, so an owned `IDisposable` watcher never lives
-  outside an `IDisposable` provider.
-- **Ownership follows who instantiated the watcher, encapsulated in
-  `WatcherLifetime`:**
+- **Ownership follows who created the watcher, tracked internally on the
+  source and encapsulated in `WatcherLifetime`:**
 
-  | Configured via | Instantiated by | On provider disposal |
+  | Configured via | Owner | On provider disposal |
   | --- | --- | --- |
-  | `WithPollingWatcher(...)` | provider (factory) | stopped (if started) and disposed |
+  | `WithPollingWatcher(...)` | library | stopped (if started) and disposed |
   | `WithConfigurationWatcher(...)` / `ConfigurationWatcher` | caller | stopped (if started), not disposed |
 
-  Setting `ConfigurationWatcher` clears any polling factory and vice versa; the
-  last configuration before provider construction wins, and mutating the source
-  afterwards does not affect existing providers
+  `WithPollingWatcher(...)` continues to populate
+  `SecretsManagerConfigurationSource.ConfigurationWatcher` while recording
+  internal ownership on the source; assigning `ConfigurationWatcher` directly
+  clears library ownership, so the last configuration wins. The provider
+  captures the watcher and its ownership at construction so later source
+  mutations do not affect existing providers
   ([ADR-0012](0012-snapshot-key-transformers-at-build-time.md)).
-- **`WatcherLifetime` starts the watcher at most once.** Subsequent `Load()`
-  calls (such as `IConfigurationRoot.Reload()`) do not start it a second time;
-  a failed `StartWatching` leaves it idle so a later load can retry. Lock
-  scopes cover state transitions only, never external watcher calls.
-- **Post-disposal behaviour matches call intent.** After disposal, `Reload()`
-  is a silent no-op and in-flight reload failures are ignored; `Load()` throws
-  `ObjectDisposedException`.
-- **`SecretsManagerPollingWatcher` serializes lifecycle operations.** `StartWatching`,
-  `StopWatching`, `Dispose`, `DisposeAsync` and timer rescheduling synchronize
-  on an internal lock; `StartWatching` after disposal throws
-  `ObjectDisposedException`.
+- **Modest disposal contract:**
+  - Disposal is final and idempotent. It does not wait for in-flight loads or
+    reloads; already-running work may finish, publish data and deliver
+    notifications.
+  - `WatcherLifetime` starts the watcher at most once and allows retry after a
+    failed startup. Lock scopes cover state transitions only, never external
+    watcher calls. If startup overlaps disposal, cleanup is deferred until
+    startup completes so no watcher remains running and cleanup runs once.
+  - A cancel-only `CancellationTokenSource` cancels in-flight fetches before
+    stopping the watcher, unblocking custom watchers whose `StopWatching()`
+    joins an active reload worker.
+- **Post-disposal and `Load()` outcome handling:**
+  - After disposal, `Reload()` is a silent no-op and failures observed by an
+    in-flight reload after disposal are ignored.
+  - `Load()` after disposal throws `ObjectDisposedException`. In-flight `Load()`
+    separates data publication from subsequent notification/reporting: if
+    disposal interrupts or prevents publication (including when `OnLoadException`
+    disposes the provider and ignores the failure), `Load()` throws a clean
+    provider `ObjectDisposedException` with no inner exception; once data is
+    published, a notification that disposes the provider and throws returns
+    normally.
+- **`SecretsManagerPollingWatcher` serializes lifecycle operations.**
+  `StartWatching`, `StopWatching`, `Dispose`, `DisposeAsync` and timer
+  rescheduling synchronize on an internal lock; `StartWatching` after disposal
+  throws `ObjectDisposedException`.
 
 ## Consequences
 
 - Disposing a configuration root or host stops polling immediately and disposes
   library-created timers.
-- Ownership requires no boolean flags or property-setter disposal on the
-  source: caller-supplied instances live in `ConfigurationWatcher`, while
-  library-owned instances are created per provider from the factory.
+- Public API addition is limited to `IDisposable` / `Dispose()` on
+  `SecretsManagerConfigurationProvider`; `IConfigurationWatcher`,
+  `ConfigurationWatcher` getter behaviour and builder overloads are unchanged.
 - Behavioural changes for release notes: refresh stops when the configuration
   root is disposed, and caller-supplied watchers now receive `StopWatching()`
   on provider disposal.

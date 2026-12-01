@@ -25,18 +25,17 @@ internal sealed class WatcherLifetime : IDisposable
 
     public static WatcherLifetime? From(SecretsManagerConfigurationSource source)
     {
-        if (source.WatcherFactory is { } factory)
+        var watcher = source.ConfigurationWatcher;
+        if (watcher is null)
         {
-            var watcher = factory();
-            return new WatcherLifetime(watcher, watcher as IDisposable);
+            return null;
         }
 
-        if (source.ConfigurationWatcher is { } callerWatcher)
-        {
-            return new WatcherLifetime(callerWatcher);
-        }
+        var ownedResource = source.OwnsConfigurationWatcher
+            ? watcher as IDisposable
+            : null;
 
-        return null;
+        return new WatcherLifetime(watcher, ownedResource);
     }
 
     public void EnsureStarted(ISecretsManagerConfigurationProvider provider)

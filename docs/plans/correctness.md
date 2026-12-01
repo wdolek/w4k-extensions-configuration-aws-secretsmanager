@@ -407,18 +407,21 @@ Two latent defects are fixed alongside it:
 
 ### Change
 
-1. **`SecretsManagerConfigurationSource`:** `WithPollingWatcher(...)` validates
-   arguments and sets an internal factory (`UsePollingWatcher`), clearing
-   `ConfigurationWatcher`; setting `ConfigurationWatcher` clears the factory.
-   No `IDisposable` watcher is instantiated on the source.
-2. **`WatcherLifetime`:** internal collaborator encapsulating watcher creation,
-   optional `IDisposable` ownership (`_ownedResource`), once-only start, and
-   stop/dispose on provider disposal without holding locks across external
-   watcher calls.
+1. **`SecretsManagerConfigurationSource`:** `WithPollingWatcher(...)` calls
+   internal `SetOwnedConfigurationWatcher(...)`, assigning `ConfigurationWatcher`
+   and recording `_ownedWatcher`; setting `ConfigurationWatcher` directly clears
+   `_ownedWatcher`, so last configuration wins while keeping ownership internal.
+2. **`WatcherLifetime`:** internal collaborator capturing the watcher and
+   optional `IDisposable` ownership from the source at provider construction,
+   managing once-only startup (with retry on failure), deferred cleanup when
+   startup overlaps disposal, and stop/dispose without holding locks across
+   external watcher calls.
 3. **`SecretsManagerConfigurationProvider`:** implements `IDisposable`, cancels
-   any in-flight fetch via `_disposeCts`, disposes `_watcher`, ignores
-   post-disposal reloads, throws `ObjectDisposedException` from `Load()` when
-   disposed, and resets `_reloadInProgress` in an outer `try/finally`.
+   any in-flight fetch via a cancel-only `_disposeCts`, disposes `_watcher`,
+   ignores post-disposal reloads, separates `Load()` publication from
+   notification so pre-publication disposal throws a clean provider
+   `ObjectDisposedException`, and resets `_reloadInProgress` in an outer
+   `try/finally`.
 4. **`SecretsManagerPollingWatcher`:** synchronizes `StartWatching`,
    `StopWatching`, `Dispose`, `DisposeAsync` and `Reschedule` under a `Lock`,
    throwing `ObjectDisposedException` if started after disposal.

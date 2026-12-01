@@ -16,6 +16,8 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
 
     private readonly SecretFetcher _secretFetcher;
     private readonly WatcherLifetime? _watcher;
+
+    // has no timer or WaitHandle and is cancel-only so concurrent FetchSecret calls reading its token never race Dispose()
     private readonly CancellationTokenSource _disposeCts = new();
 
     private int _disposed;
@@ -86,7 +88,6 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
         }
         finally
         {
-            _disposeCts.Dispose();
             _watcher?.Dispose();
         }
     }
@@ -108,7 +109,7 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
         MeterDescriptors.Loads.Add(1, secretIdTag);
 
         ILogger? logger = null;
-        var loaded = false;
+        var published = false;
 
         try
         {
@@ -118,27 +119,25 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             activity?.SetTag(VersionIdTagName, secret.VersionId);
 
             var data = secretProcessor.GetConfigurationData(Source, secret.Value);
-            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            if (!IsDisposed)
+            {
+                PublishData(versionId: secret.VersionId, data: data);
+                published = true;
 
-            SetData(versionId: secret.VersionId, data: data);
-            loaded = true;
+                OnReload();
 
-            activity?
-                .AddEvent(new ActivityEvent("loaded"))
-                .SetStatus(ActivityStatusCode.Ok, "Secret loaded");
+                activity?
+                    .AddEvent(new ActivityEvent("loaded"))
+                    .SetStatus(ActivityStatusCode.Ok, "Secret loaded");
 
-            logger.SecretLoaded(secretName, secret.VersionId);
+                logger.SecretLoaded(secretName, secret.VersionId);
 
-            // requires initial load to succeed (even when secret is optional)
-            _watcher?.EnsureStarted(this);
-        }
-        catch (ObjectDisposedException) when (!loaded && IsDisposed)
-        {
-            throw;
+                // requires initial load to succeed (even when secret is optional)
+                _watcher?.EnsureStarted(this);
+            }
         }
         catch (Exception) when (IsDisposed)
         {
-            ObjectDisposedException.ThrowIf(!loaded, this);
         }
         catch (Exception ex)
         {
@@ -151,6 +150,8 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             logger?.FailedToLoadSecret(ex, secretName);
             HandleException(ex, Source.OnLoadException);
         }
+
+        ObjectDisposedException.ThrowIf(!published && IsDisposed, this);
     }
 
     /// <inheritdoc/>
@@ -215,7 +216,8 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             }
 
             var previousVersionId = currentVersionId;
-            SetData(versionId: secret.VersionId, data: data);
+            PublishData(versionId: secret.VersionId, data: data);
+            OnReload();
 
             MeterDescriptors.Reloads.Add(1, secretIdTag);
 
@@ -277,13 +279,11 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             .GetResult();
     }
 
-    private void SetData(string versionId, Dictionary<string, string?> data)
+    private void PublishData(string versionId, Dictionary<string, string?> data)
     {
         Volatile.Write(ref _currentSecretVersionId, versionId);
         Volatile.Write(ref _lastLoadedUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
         Data = data;
-
-        OnReload();
     }
 }
 

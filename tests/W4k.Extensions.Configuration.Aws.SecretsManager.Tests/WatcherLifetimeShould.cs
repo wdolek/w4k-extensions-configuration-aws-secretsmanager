@@ -171,6 +171,41 @@ public class WatcherLifetimeShould
     }
 
     [Test]
+    public async Task DisposeOnceWithoutStoppingWhenStartThrowsDuringConcurrentDispose()
+    {
+        // arrange
+        var enteredStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseStart = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var watcher = new RecordingWatcher
+        {
+            OnStart = _ =>
+            {
+                enteredStart.TrySetResult();
+                releaseStart.Task.Wait(TimeSpan.FromSeconds(5));
+                throw new InvalidOperationException("start failed");
+            },
+        };
+
+        var provider = ISecretsManagerConfigurationProvider.Mock().Object;
+        var lifetime = new WatcherLifetime(watcher, watcher);
+
+        // act
+        var startTask = Task.Run(() => lifetime.EnsureStarted(provider));
+        await enteredStart.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        lifetime.Dispose();
+        releaseStart.SetResult();
+        await Assert.That(async () => await startTask.WaitAsync(TimeSpan.FromSeconds(5)))
+            .ThrowsExactly<InvalidOperationException>();
+
+        // assert
+        await Assert.That(watcher.StartCalls).IsEqualTo(1);
+        await Assert.That(watcher.StopCalls).IsEqualTo(0);
+        await Assert.That(watcher.DisposeCalls).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task HonourLastConfiguredWatcherBetweenPollingAndCallerOwned()
     {
         // arrange
@@ -181,6 +216,9 @@ public class WatcherLifetimeShould
         var sourceWithCaller = new SecretsManagerConfigurationBuilder("le-secret")
             .WithPollingWatcher(TimeSpan.FromMinutes(5), new FakeTimeProvider())
             .Build();
+        await Assert.That(sourceWithCaller.ConfigurationWatcher).IsNotNull();
+        await Assert.That(sourceWithCaller.ConfigurationWatcher).IsTypeOf<SecretsManagerPollingWatcher>();
+
         sourceWithCaller.ConfigurationWatcher = callerWatcher;
 
         // act
@@ -194,6 +232,22 @@ public class WatcherLifetimeShould
         await Assert.That(callerWatcher.StopCalls).IsEqualTo(1);
         await Assert.That(callerWatcher.DisposeCalls).IsEqualTo(0);
 
+        // reassigning the same polling watcher via property transfers ownership to caller
+        var sourceReassigned = new SecretsManagerConfigurationBuilder("le-secret")
+            .WithPollingWatcher(TimeSpan.FromMinutes(5), new FakeTimeProvider())
+            .Build();
+        var pollingWatcher = (SecretsManagerPollingWatcher)sourceReassigned.ConfigurationWatcher!;
+        sourceReassigned.ConfigurationWatcher = pollingWatcher;
+
+        using (var lifetime = WatcherLifetime.From(sourceReassigned)!)
+        {
+            lifetime.EnsureStarted(provider);
+        }
+
+        // stopped, not disposed (start throws "already started" rather than ObjectDisposedException)
+        await Assert.That(() => pollingWatcher.StartWatching(provider)).ThrowsNothing();
+        pollingWatcher.Dispose();
+
         // caller-owned -> polling via builder
         var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var unusedCaller = new RecordingWatcher();
@@ -201,6 +255,8 @@ public class WatcherLifetimeShould
             .WithConfigurationWatcher(unusedCaller)
             .WithPollingWatcher(TimeSpan.FromMinutes(5), time)
             .Build();
+
+        await Assert.That(sourceWithPolling.ConfigurationWatcher).IsTypeOf<SecretsManagerPollingWatcher>();
 
         using (var lifetime = WatcherLifetime.From(sourceWithPolling)!)
         {

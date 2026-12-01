@@ -278,10 +278,10 @@ Refer to the [AWS Secrets Manager pricing](https://aws.amazon.com/secrets-manage
 
 #### Lifetime
 
-Disposing the configuration root (or the host owning it) disposes the provider, cancelling any secret fetch in progress and stopping the watcher:
+Disposing the configuration root (or the host owning it) disposes the provider, cancelling any secret fetch in progress and stopping the watcher (without waiting for already-running loads or reloads to finish):
 
-- Watchers configured via `WithPollingWatcher(...)` are created and owned by the provider, and are both stopped and disposed.
-- Watchers supplied via `WithConfigurationWatcher(...)` or `ConfigurationWatcher` remain owned by the caller — the provider stops them, but does not dispose them.
+- Watchers configured via `WithPollingWatcher(...)` are owned by the library, and are both stopped (if started) and disposed.
+- Watchers supplied via `WithConfigurationWatcher(...)` or `ConfigurationWatcher` remain owned by the caller — the provider stops them if started, but does not dispose them.
 
 ### Last load state
 
