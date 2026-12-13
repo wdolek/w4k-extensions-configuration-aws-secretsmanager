@@ -340,11 +340,8 @@ public sealed class SecretsManagerConfigurationBuilder
     /// <param name="pollingInterval">Polling interval.</param>
     /// <returns>Current builder instance.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="pollingInterval"/> is less than or equal to <see cref="TimeSpan.Zero"/>.</exception>
-    public SecretsManagerConfigurationBuilder WithPollingWatcher(TimeSpan pollingInterval)
-    {
-        _source.SetOwnedConfigurationWatcher(new SecretsManagerPollingWatcher(pollingInterval));
-        return this;
-    }
+    public SecretsManagerConfigurationBuilder WithPollingWatcher(TimeSpan pollingInterval) =>
+        WithPollingWatcher(pollingInterval, TimeSpan.Zero, TimeProvider.System);
 
     /// <summary>
     /// Sets <see cref="SecretsManagerPollingWatcher"/> to periodically watch for configuration changes.
@@ -358,11 +355,8 @@ public sealed class SecretsManagerConfigurationBuilder
     /// <returns>Current builder instance.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="pollingInterval"/> is less or equal to <see cref="TimeSpan.Zero"/>.</exception>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="timeProvider"/> is <see langword="null"/>.</exception>
-    public SecretsManagerConfigurationBuilder WithPollingWatcher(TimeSpan pollingInterval, TimeProvider timeProvider)
-    {
-        _source.SetOwnedConfigurationWatcher(new SecretsManagerPollingWatcher(pollingInterval, timeProvider));
-        return this;
-    }
+    public SecretsManagerConfigurationBuilder WithPollingWatcher(TimeSpan pollingInterval, TimeProvider timeProvider) =>
+        WithPollingWatcher(pollingInterval, TimeSpan.Zero, timeProvider);
 
     /// <summary>
     /// Sets <see cref="SecretsManagerPollingWatcher"/> to periodically watch for configuration changes.
@@ -375,11 +369,8 @@ public sealed class SecretsManagerConfigurationBuilder
     /// <param name="maxJitter">Maximum positive jitter applied to the polling interval.</param>
     /// <returns>Current builder instance.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="pollingInterval"/> is less than or equal to <see cref="TimeSpan.Zero"/> or <paramref name="maxJitter"/> is less than <see cref="TimeSpan.Zero"/>.</exception>
-    public SecretsManagerConfigurationBuilder WithPollingWatcher(TimeSpan pollingInterval, TimeSpan maxJitter)
-    {
-        _source.SetOwnedConfigurationWatcher(new SecretsManagerPollingWatcher(pollingInterval, maxJitter));
-        return this;
-    }
+    public SecretsManagerConfigurationBuilder WithPollingWatcher(TimeSpan pollingInterval, TimeSpan maxJitter) =>
+        WithPollingWatcher(pollingInterval, maxJitter, TimeProvider.System);
 
     /// <summary>
     /// Sets <see cref="SecretsManagerPollingWatcher"/> to periodically watch for configuration changes.

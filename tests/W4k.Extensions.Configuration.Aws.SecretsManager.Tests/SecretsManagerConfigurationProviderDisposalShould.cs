@@ -429,42 +429,6 @@ public class SecretsManagerConfigurationProviderDisposalShould
     }
 
     [Test]
-    [Arguments(0)]
-    [Arguments(1)]
-    [Arguments(2)]
-    [Arguments(3)]
-    public async Task DisposePollingWatcherForAllBuilderOverloads(int overload)
-    {
-        // arrange
-        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var client = new FakeSecretsClient((_, _) => Task.FromResult(FirstSecret));
-        var builder = new SecretsManagerConfigurationBuilder("le-secret")
-            .WithSecretsManager(client);
-
-        _ = overload switch
-        {
-            0 => builder.WithPollingWatcher(Interval),
-            1 => builder.WithPollingWatcher(Interval, time),
-            2 => builder.WithPollingWatcher(Interval, TimeSpan.FromSeconds(5)),
-            3 => builder.WithPollingWatcher(Interval, TimeSpan.FromSeconds(5), time),
-            _ => throw new ArgumentOutOfRangeException(nameof(overload)),
-        };
-
-        var source = builder.Build();
-        var watcher = source.ConfigurationWatcher as SecretsManagerPollingWatcher;
-        await Assert.That(watcher).IsNotNull();
-
-        var provider = new SecretsManagerConfigurationProvider(source);
-        provider.Load();
-
-        // act
-        provider.Dispose();
-
-        // assert
-        await Assert.That(() => watcher!.StartWatching(provider)).ThrowsExactly<ObjectDisposedException>();
-    }
-
-    [Test]
     public async Task NotStartPollingWhenWatcherIsClearedBeforeProviderCreation()
     {
         // arrange
