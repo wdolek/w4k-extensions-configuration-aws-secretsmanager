@@ -79,6 +79,38 @@ polling, with a short SQS handler example.
 
 ---
 
+## F11. Native AOT and trimming support
+
+**Status:** open · **Breaking:** no (additive) · **Effort:** S · **Priority:** medium (shippable in `3.x`, e.g. `3.2.0`)
+
+### Why
+
+`.NET 10`/`11` consumers (especially AWS Lambda Native AOT) benefit from trim- and AOT-annotated libraries. [ADR-0011](../adr/0011-target-frameworks-and-api-compatibility.md) originally deferred `IsTrimmable`/`IsAotCompatible` because older AWS SDK versions were not trim-friendly; the library now targets `AWSSDK.SecretsManager` `4.x` and `net10.0;net11.0`.
+
+### Investigation findings (2026-12)
+
+- **`W4k.Extensions.Configuration.Aws.SecretsManager`:** rebuilding `--no-incremental -c Release -p:IsAotCompatible=true` across `net10.0` and `net11.0` produced **0 warnings, 0 errors**; `dotnet pack --no-build -c Release -p:IsAotCompatible=true` passed `EnablePackageValidation` against baseline `3.0.0`. The library uses `JsonDocument`/`JsonElement`, `[LoggerMessage]` source generation, and `Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()` (no dynamic code or reflection-based serialization).
+- **`Microsoft.Extensions.Configuration` (`11.0.0`) & `Microsoft.Extensions.Logging.Abstractions` (`11.0.0`):** both carry `IsTrimmable=True` and `IsAotCompatible=True` (0 `RequiresUnreferencedCode`, 0 `RequiresDynamicCode`).
+- **`AWSSDK.SecretsManager` (`4.0.3.1`, `lib/net8.0`):** carries `[AssemblyMetadata("IsTrimmable", "True")]` (not `IsAotCompatible`), 0 `RequiresUnreferencedCode`, 0 `RequiresDynamicCode`.
+- **`AWSSDK.Core` (`4.0.3.3`, `lib/net8.0`):** carries `[AssemblyMetadata("IsTrimmable", "True")]` (not `IsAotCompatible`), 0 `RequiresDynamicCode`, and 15 `RequiresUnreferencedCode` attributes (`Document.FromObject`/`Copy`, `ClientContext`, `ServiceClientHelpers`/`SigninServiceClientHelpers`/`SSOServiceClientHelpers` — none called directly by this library).
+
+### Where
+
+- `src/W4k.Extensions.Configuration.Aws.SecretsManager/W4k.Extensions.Configuration.Aws.SecretsManager.csproj`
+- `docs/adr/0011-target-frameworks-and-api-compatibility.md` (append amendment note)
+
+### Change
+
+- Add `<IsAotCompatible>true</IsAotCompatible>` (implies `IsTrimmable=true` and enables trim/AOT/single-file analyzers in build).
+- Append an amendment note to ADR-0011 recording the reassessment against `AWSSDK.SecretsManager` `4.x`.
+
+### Verification / Open check before implementing
+
+- Run an end-to-end `dotnet publish -p:PublishAot=true` smoke test on a minimal consumer app using `AddSecretsManager` + `AmazonSecretsManagerClient` (not yet verified offline) to check for any link-time `AWSSDK.Core` warnings and document any credential-chain caveats (e.g., IAM role / env vars vs SSO) in `README.md` if applicable.
+- Run unit tests and `dotnet pack` to confirm `EnablePackageValidation` stays green.
+
+---
+
 ## F10. Multi-secret discovery (prefix / tag filtering)
 
 **Status:** open · **Breaking:** no (additive) · **Effort:** L · **Priority:** low / exploratory
