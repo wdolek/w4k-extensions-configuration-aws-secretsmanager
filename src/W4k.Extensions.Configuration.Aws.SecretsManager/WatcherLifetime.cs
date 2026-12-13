@@ -17,8 +17,6 @@ internal sealed class WatcherLifetime : IDisposable
 
     public WatcherLifetime(IConfigurationWatcher watcher, IDisposable? ownedResource = null)
     {
-        ArgumentNullException.ThrowIfNull(watcher);
-
         _watcher = watcher;
         _ownedResource = ownedResource;
     }
