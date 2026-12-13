@@ -1,96 +1,7 @@
 # Features
 
 New capabilities, ordered by value-to-effort. All are additive and shippable in
-a 2.x minor unless noted.
-
----
-
-## F1. Plain-text secret processor
-
-**Status:** done · **Breaking:** no · **Effort:** S · **Priority:** high
-
-### Why
-
-A secret holding a single opaque value — a password, an API key, a connection
-string — is an extremely common Secrets Manager pattern. Today it fails: the
-JSON parser's bracket pre-check rejects it and
-`SecretProcessor<T>.GetConfigurationData` throws
-`FormatException("Secret '...' cannot be parsed, have you used appropriate secrets processor?")`.
-Users must write a custom `ISecretProcessor` for the simplest possible case.
-
-### Where
-
-- `src/.../SecretProcessor.cs` (add to `SecretsProcessor`)
-- new `src/.../PlainText/` or alongside existing processors
-
-### Change
-
-Add `PlainTextSecretProcessor` with an *optional explicit configuration key*:
-
-```csharp
-public sealed class PlainTextSecretProcessor : ISecretProcessor
-{
-    /// <summary>Key is <see cref="SecretsManagerConfigurationSource.ConfigurationKeyPrefix"/> verbatim.</summary>
-    public PlainTextSecretProcessor();
-
-    /// <summary>Key is <c>{prefix}:{configurationKey}</c>.</summary>
-    public PlainTextSecretProcessor(string configurationKey);
-}
-```
-
-and register it alongside JSON:
-
-```csharp
-public static class SecretsProcessor
-{
-    public static readonly ISecretProcessor Json = /* existing */;
-    public static readonly ISecretProcessor PlainText = new PlainTextSecretProcessor();
-}
-```
-
-Key semantics (settled):
-
-- **Explicit key given** — the value lands under
-  `{ConfigurationKeyPrefix}:{configurationKey}`, composed with
-  `ConfigurationPath.KeyDelimiter` exactly like object keys in the JSON
-  tokenizer (`JsonElementTokenizer.ComposeKey`). An empty prefix is fine; the
-  key then stands alone. A whitespace-only key is rejected with
-  `ArgumentException` at construction.
-- **No explicit key** — the key is `ConfigurationKeyPrefix` verbatim. An empty
-  prefix is a configuration error — a value cannot live at the configuration
-  root — so throw `InvalidOperationException` at processing time, with a
-  message telling the user to set a prefix or pass an explicit key.
-- Key transformers still apply to the final composed key (or, post-**A4**, the
-  provider applies them). Consistency matters more than usefulness here.
-- Trailing newlines are **not** trimmed. Secrets are byte-exact; trimming would
-  be a silent data change.
-
-Why both modes: prefix-as-key is the terse one-secret-one-value setup; the
-explicit key decouples the configuration key from the secret name (which is
-often a path like `prod/myapp/stripe`, unusable as a config key) and works
-when no prefix is set. Composing the prefix in front of the explicit key keeps
-one mental model — *the prefix namespaces every key this secret produces* —
-identical to JSON tokenization.
-
-Builder shortcuts mirroring `WithJsonProcessor()`:
-
-```csharp
-public SecretsManagerConfigurationBuilder WithPlainTextProcessor();
-public SecretsManagerConfigurationBuilder WithPlainTextProcessor(string configurationKey);
-```
-
-### Tests
-
-- `tests/.../SecretProcessorShould.cs` — value under explicit key with and
-  without prefix; parameterless processor uses the prefix as key; neither key
-  nor prefix set throws; whitespace-only explicit key throws at construction;
-  transformers applied; trailing whitespace preserved.
-- Integration test with a real non-JSON secret.
-
-### Docs
-
-README "Secret processing" section — this is the headline example, showing
-both the explicit-key and prefix-as-key modes.
+a 3.x minor unless noted.
 
 ---
 
@@ -122,7 +33,7 @@ public sealed class ManualConfigurationWatcher : IConfigurationWatcher
     public void StartWatching(ISecretsManagerConfigurationProvider provider);
     public void StopWatching();
 
-    /// <summary>Triggers reload. No-op if watching has not started.</summary>
+    /// <summary>Triggers reload. No-op if watching has not started or has stopped.</summary>
     public void RequestReload();
 }
 ```
@@ -132,6 +43,16 @@ Notes:
 - `RequestReload()` must be safe to call from any thread and before
   `StartWatching` (no-op — the initial load has not succeeded yet, matching the
   existing rule that watching starts only after a successful load).
+- **Disposal semantics ([ADR-0019](../adr/0019-provider-disposal-stops-its-watcher.md)):**
+  disposing a configuration root calls `StopWatching()` on caller-owned
+  watchers. `StopWatching()` must clear the provider reference thread-safely
+  so that `RequestReload()` after provider disposal is a no-op and the watcher
+  does not keep a disposed provider rooted in memory.
+- **Design question to settle:** single-provider vs multi-provider binding —
+  whether `ManualConfigurationWatcher` binds to one provider (throwing if
+  `StartWatching` is called twice, like `SecretsManagerPollingWatcher`) or tracks
+  a collection of providers so a single watcher instance in DI can trigger
+  reloads across multiple secrets.
 - It must **not** swallow exceptions from `Reload()`, consistent with the
   polling watcher. Callers handle failures via `OnReloadException`.
 - The instance is created by the consumer, so they keep the reference and can
@@ -147,6 +68,8 @@ public SecretsManagerConfigurationBuilder WithManualWatcher(ManualConfigurationW
 
 - `RequestReload()` before `StartWatching` is a no-op.
 - After `StartWatching`, it calls `Reload()` exactly once per invocation.
+- After `StopWatching()` (including via provider disposal), `RequestReload()` is a no-op.
+- Concurrent `StartWatching` / `StopWatching` / `RequestReload` calls are thread-safe.
 - Exceptions propagate to the caller.
 
 ### Docs
@@ -156,361 +79,83 @@ polling, with a short SQS handler example.
 
 ---
 
-## F3. Jitter for the polling watcher
+## F11. Native AOT and trimming support
 
-**Status:** done · **Breaking:** no · **Effort:** S
+**Status:** open · **Breaking:** no (additive) · **Effort:** S · **Priority:** medium (shippable in `3.x`, e.g. `3.2.0`)
 
 ### Why
 
-Fifty pods rolled out by one deployment all start their timers within a second
-of each other and then poll in lockstep every interval, producing a periodic
-spike against the Secrets Manager rate limit. Self-inflicted throttling, easily
-avoided.
+`.NET 10`/`11` consumers (especially AWS Lambda Native AOT) benefit from trim- and AOT-annotated libraries. [ADR-0011](../adr/0011-target-frameworks-and-api-compatibility.md) originally deferred `IsTrimmable`/`IsAotCompatible` because older AWS SDK versions were not trim-friendly; the library now targets `AWSSDK.SecretsManager` `4.x` and `net10.0;net11.0`.
+
+### Investigation findings (2026-12)
+
+- **`W4k.Extensions.Configuration.Aws.SecretsManager`:** rebuilding `--no-incremental -c Release -p:IsAotCompatible=true` across `net10.0` and `net11.0` produced **0 warnings, 0 errors**; `dotnet pack --no-build -c Release -p:IsAotCompatible=true` passed `EnablePackageValidation` against baseline `3.0.0`. The library uses `JsonDocument`/`JsonElement`, `[LoggerMessage]` source generation, and `Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()` (no dynamic code or reflection-based serialization).
+- **`Microsoft.Extensions.Configuration` (`11.0.0`) & `Microsoft.Extensions.Logging.Abstractions` (`11.0.0`):** both carry `IsTrimmable=True` and `IsAotCompatible=True` (0 `RequiresUnreferencedCode`, 0 `RequiresDynamicCode`).
+- **`AWSSDK.SecretsManager` (`4.0.3.1`, `lib/net8.0`):** carries `[AssemblyMetadata("IsTrimmable", "True")]` (not `IsAotCompatible`), 0 `RequiresUnreferencedCode`, 0 `RequiresDynamicCode`.
+- **`AWSSDK.Core` (`4.0.3.3`, `lib/net8.0`):** carries `[AssemblyMetadata("IsTrimmable", "True")]` (not `IsAotCompatible`), 0 `RequiresDynamicCode`, and 15 `RequiresUnreferencedCode` attributes (`Document.FromObject`/`Copy`, `ClientContext`, `ServiceClientHelpers`/`SigninServiceClientHelpers`/`SSOServiceClientHelpers` — none called directly by this library).
 
 ### Where
 
-`src/.../SecretsManagerPollingWatcher.cs`
+- `src/W4k.Extensions.Configuration.Aws.SecretsManager/W4k.Extensions.Configuration.Aws.SecretsManager.csproj`
+- `docs/adr/0011-target-frameworks-and-api-compatibility.md` (append amendment note)
 
 ### Change
 
-Add an optional jitter to the constructor and to the builder shortcuts:
+- Add `<IsAotCompatible>true</IsAotCompatible>` (implies `IsTrimmable=true` and enables trim/AOT/single-file analyzers in build).
+- Append an amendment note to ADR-0011 recording the reassessment against `AWSSDK.SecretsManager` `4.x`.
 
-```csharp
-public SecretsManagerPollingWatcher(TimeSpan interval, TimeSpan maxJitter);
-public SecretsManagerPollingWatcher(TimeSpan interval, TimeSpan maxJitter, TimeProvider timeProvider);
-```
+### Verification / Open check before implementing
 
-Implementation:
-
-- Apply jitter to the **initial due time** as well as to each period, otherwise
-  the fleet stays synchronised after the first tick.
-- A timer created with a fixed period cannot vary per tick, so switch to a
-  one-shot timer that reschedules itself with a fresh jitter after each reload.
-  Keep the existing "throws if started twice" guard.
-- Use `Random.Shared`. Do not add a seedable RNG abstraction for testability —
-  assert on bounds (next due time within `[interval, interval + maxJitter]`)
-  using `FakeTimeProvider`, not on exact values.
-- Default `maxJitter` to `TimeSpan.Zero` on existing constructors so current
-  behaviour is unchanged.
-
-### Tests
-
-`tests/.../SecretsManagerPollingWatcherShould.cs` — with `FakeTimeProvider`,
-assert reload happens within the jitter window and that rescheduling continues
-indefinitely.
+- Run an end-to-end `dotnet publish -p:PublishAot=true` smoke test on a minimal consumer app using `AddSecretsManager` + `AmazonSecretsManagerClient` (not yet verified offline) to check for any link-time `AWSSDK.Core` warnings and document any credential-chain caveats (e.g., IAM role / env vars vs SSO) in `README.md` if applicable.
+- Run unit tests and `dotnet pack` to confirm `EnablePackageValidation` stays green.
 
 ---
 
-## F4. Activity tags
+## F10. Multi-secret discovery (prefix / tag filtering)
 
-**Status:** done · **Breaking:** no · **Effort:** XS · **Priority:** high
-
-### Why
-
-The `Load` / `Reload` activities carry events and status but **no attributes at
-all**. With more than one source configured, a trace shows several identical
-spans and there is no way to tell which secret each belongs to. Cheapest
-diagnostics improvement available.
-
-### Where
-
-`src/.../SecretsManagerConfigurationProvider.cs:49, 102`
-
-### Change
-
-```csharp
-using var activity = ActivityDescriptors.Source.StartActivity(ActivityDescriptors.LoadActivityName);
-activity?.SetTag("aws.secretsmanager.secret.id", secretName);
-```
-
-and after a successful fetch:
-
-```csharp
-activity?.SetTag("aws.secretsmanager.secret.version_id", secret.VersionId);
-```
-
-Per [ADR-0010](../adr/0010-diagnostics-and-late-bound-logging.md), secret
-*values* must never be emitted, and payloads carry secret **name** and
-**version id** only. Do not add tags derived from the payload.
-
-> **Amendment ([ADR-0016](../adr/0016-do-not-tag-secrets-with-their-arn.md)):**
-> an earlier revision of this feature also tagged the secret's full ARN
-> (`aws.secretsmanager.secret.arn`, populated from the fetch response). That
-> was removed before release: an ARN embeds the AWS account id
-> (`arn:aws:secretsmanager:{region}:{account-id}:secret:{name}`), and traces
-> routinely leave the process boundary (OTel exporters, SaaS observability
-> backends), which is exactly the leak ADR-0010's "name and version id only"
-> rule exists to prevent. The configured `secret.id` tag (name or ARN, as the
-> consumer supplied it) is sufficient to correlate telemetry. ADR-0016 records
-> this as a permanent constraint so it is not silently reintroduced.
-
-Prefer `StartActivity(name, ActivityKind.Internal, tags: ...)` if you want to
-avoid the null-check dance, but note tags passed at start are visible to
-sampling decisions, which is a plus.
-
-### Tests
-
-`tests/` — using `ActivityListener`, assert the tag is present on the recorded
-activity.
-
-### Docs
-
-README "Diagnostics" — list the emitted tags.
-
----
-
-## F5. Metrics via `System.Diagnostics.Metrics`
-
-**Status:** done · **Breaking:** no · **Effort:** M
+**Status:** open · **Breaking:** no (additive) · **Effort:** L · **Priority:** low / exploratory
 
 ### Why
 
-The natural production alert for this library is "a secret has not refreshed in
-24 hours" or "reloads are failing", and neither is expressible today. `Meter`
-is in-box (no new dependency, so ADR-0002 holds) and mirrors the existing
-`ActivitySource` approach from ADR-0010.
-
-### Change
-
-Add to `Diagnostics/`:
-
-```csharp
-public static class MeterDescriptors
-{
-    public static readonly string MeterName = "W4k.Extensions.Configuration.Aws.SecretsManager";
-}
-```
-
-Instruments, all tagged with `aws.secretsmanager.secret.id`:
-
-| Instrument | Type | Meaning |
-| --- | --- | --- |
-| `w4k.secretsmanager.loads` | Counter | initial loads attempted |
-| `w4k.secretsmanager.reloads` | Counter | reloads that changed data |
-| `w4k.secretsmanager.reloads.skipped` | Counter | polls where version id was unchanged |
-| `w4k.secretsmanager.loads.failed` | Counter | initial loads that failed |
-| `w4k.secretsmanager.reloads.failed` | Counter | reloads that failed |
-
-Constraints:
-
-- One static `Meter` for the assembly, created once. No per-provider meters.
-- Instruments must be created eagerly at type init, not per call.
-- Zero cost when nobody is listening — that is inherent to `Meter`, but do not
-  compute tag values before checking `instrument.Enabled` if the computation is
-  non-trivial.
-- This adds always-on work to the load path. Weigh against guiding principle 2
-  ("what the consumer does not opt into, does not run") — counters on an
-  unlistened `Meter` are effectively free, so it passes, but say so in the ADR.
-
-Needs an ADR extending ADR-0010 to cover metrics.
-
-### Tests
-
-`MeterListener`-based assertions that each counter fires on the expected path.
-
----
-
-## F6. Expose last-load state on the provider
-
-**Status:** done · **Breaking:** no (additive) · **Effort:** XS
-**Depends on:** pairs naturally with F5
-
-### Why
-
-There is no supported way to answer "did this secret ever load, and how stale is
-it?" — needed for a health check or a readiness probe. The provider already
-tracks the version id internally.
-
-### Where
-
-`src/.../SecretsManagerConfigurationProvider.cs`, and
-`ISecretsManagerConfigurationProvider` if it should be on the interface.
-
-### Change
-
-```csharp
-public string? CurrentVersionId { get; }
-public DateTimeOffset? LastLoadedAt { get; }
-```
-
-- Set both in `SetData`. Use the source's `TimeProvider` if F3 introduces one on
-  the source; otherwise `DateTimeOffset.UtcNow` is acceptable here.
-- Apply the same `Volatile` treatment as **C3**.
-- Adding members to the public `ISecretsManagerConfigurationProvider` interface
-  is a **breaking change** for anyone implementing it. Put them on the concrete
-  `SecretsManagerConfigurationProvider` only, unless this is bundled into v3.
-
-### Docs
-
-README — short example of an `IHealthCheck` iterating
-`IConfigurationRoot.Providers.OfType<SecretsManagerConfigurationProvider>()`,
-reusing the pattern already shown for late-bound logging.
-
----
-
-## F7. Dotenv (`KEY=VALUE`) secret processor
-
-**Status:** open · **Breaking:** no · **Effort:** S
-
-### Why
-
-Secrets pasted from `.env` files or generated by tooling (`docker run
---env-file`, Terraform `aws_secretsmanager_secret`, CI variable dumps) are
-`KEY=VALUE` lines, not JSON. Today that means a custom `ISecretProcessor` for
-a format with three rules.
-
-### Where
-
-- `src/.../SecretProcessor.cs` (add to `SecretsProcessor`)
-- new `src/.../DotEnv/` following the `Json/` layout
-
-### Change
-
-`DotEnvSecretProcessor`, composed like the JSON one:
-
-```csharp
-public static class SecretsProcessor
-{
-    public static readonly ISecretProcessor DotEnv =
-        new SecretProcessor<IReadOnlyList<KeyValuePair<string, string?>>>(
-            new DotEnvParser(),
-            new DotEnvTokenizer());
-}
-```
-
-Parsing rules (keep deliberately small — this is dotenv, not a shell):
-
-- one `KEY=VALUE` per line; split on the **first** `=`
-- blank lines and lines starting with `#` (after optional leading
-  whitespace) are skipped
-- optional `export ` prefix is stripped (secrets are frequently copied out of
-  shell profiles)
-- the key is trimmed; a line with no `=` or an empty key is a `FormatException`
-  (the standard "cannot be parsed" message)
-- if the value is wrapped in matching single or double quotes, strip them;
-  otherwise take it verbatim — **no escape-sequence processing, no trimming**
-- later assignments overwrite earlier ones (consistent with the
-  `OrdinalIgnoreCase` last-write-wins dictionary)
-- keys compose with `ConfigurationKeyPrefix` like JSON object properties;
-  key transformers apply as usual
-- no multiline values
-
-Builder shortcut: `WithDotEnvProcessor()`.
-
-### Tests
-
-`tests/.../SecretProcessorShould.cs` — comments, `export`, quoted and
-unquoted values, empty values, duplicate keys, missing `=` throws, prefix
-composition, transformers.
-
-### Docs
-
-README "Secret processing" — add to the processor table once it exists
-(depends on D-items covering processors).
-
----
-
-## F8. Base64 secret processor
-
-**Status:** open · **Breaking:** no · **Effort:** S
-
-### Why
-
-Two cases:
-
-1. A string secret whose *content* is base64 — API keys provisioned by
-   services that hand out base64 blobs, or JSON deliberately stored encoded.
-2. A binary secret (certificate, signing key, p12) — **blocked for now**: the
-   pipeline only carries strings, and `SecretFetcher` UTF-8-decodes
-   `SecretBinary` before any processor runs. For non-UTF-8 payloads that
-   decode is lossy — see C7. Raw-byte access for processors is v3 material
-   and should ride along with **A4**'s contract change (extend
-   `SecretProcessingContext` with the payload as `ReadOnlyMemory<byte>` and
-   let a processor opt in).
-
-This item delivers case 1 and the type that case 2 will reuse.
-
-### Where
-
-- `src/.../SecretProcessor.cs` (add to `SecretsProcessor`)
-- new `src/.../Base64/` or alongside `SecretProcessor.cs`
-
-### Change
-
-```csharp
-public sealed class Base64SecretProcessor : ISecretProcessor
-{
-    /// <summary>Decodes and emits a single value; key semantics as F1.</summary>
-    public Base64SecretProcessor();
-    public Base64SecretProcessor(string configurationKey);
-
-    /// <summary>Decodes, then hands the decoded string to <paramref name="innerProcessor"/>.</summary>
-    public Base64SecretProcessor(ISecretProcessor innerProcessor);
-}
-```
-
-- Decoding is `Convert.FromBase64String` (tolerates embedded whitespace) plus
-  UTF-8; key semantics for the single-value form mirror F1 exactly (optional
-  explicit key, prefix composition, transformers apply).
-- The inner-processor form covers base64-wrapped JSON —
-  `new Base64SecretProcessor(SecretsProcessor.Json)` — and passes the source
-  through unchanged.
-- Invalid base64 fails with the standard `FormatException` "cannot be parsed"
-  message.
-
-Builder shortcuts: `WithBase64Processor()`,
-`WithBase64Processor(string configurationKey)`; the inner-processor form is
-reachable via `WithProcessor(...)` — no dedicated shortcut.
-
-### Tests
-
-- Round-trip: base64 value lands under the expected key (all key modes).
-- Invalid base64 → `FormatException` with secret name in message.
-- Inner-processor delegation: base64-wrapped JSON tokenizes as JSON.
-- Empty payload → `FormatException` (no key to emit, same as F1 with no
-  prefix).
-
----
-
-## F9. Fallback (composite) secret processor
-
-**Status:** open · **Breaking:** no · **Effort:** S · **Priority:** low
-
-### Why
-
-Fleets where most secrets are JSON but a few are single values: users want
-one `AddSecretsManager` registration without per-secret processors. The
-composite must be **explicit opt-in** — implicit format sniffing as a default
-is a trap (a malformed JSON secret would silently become one config value).
-
-### Change
-
-```csharp
-public sealed class FallbackSecretProcessor(params ISecretProcessor[] processors)
-    : ISecretProcessor;
-```
-
-- Tries processors in order; the first that does not throw wins.
-- If all fail, the **last** exception propagates.
-- **No preset, no builder shortcut** — the point is that the user writes the
-  chain themselves:
-  `WithProcessor(new FallbackSecretProcessor(SecretsProcessor.Json, SecretsProcessor.PlainText))`.
-- Document loudly: plain text always parses, so it must be **last**; anything
-  after it is dead code, and a broken JSON secret silently degrades to a
-  single value instead of failing.
-
-### Tests
-
-- First-processor success short-circuits.
-- First throws, second succeeds.
-- All throw → last exception surfaced.
-- JSON-then-PlainText ordering works end to end through a provider.
+Some workloads split configuration across multiple AWS Secrets Manager entries
+(by service, environment, or secret rotation boundary) rather than grouping
+keys into a single JSON secret. Consumers coming from
+`Kralizek.Extensions.Configuration.AWSSecretsManager` or AWS SSM Parameter Store
+often expect prefix- or tag-based discovery instead of registering each secret
+explicitly by name.
+
+### Impact & Constraints
+
+- **Major model shift:** today's architecture assumes 1 configuration source =
+  1 secret (`SecretsManagerConfigurationSource.SecretName` →
+  `SecretsManagerConfigurationProvider`). Discovery requires either generating
+  one source/provider per discovered secret or introducing a multi-secret
+  provider with its own change-tracking and lifetime rules.
+- **IAM permissions:** requires `secretsmanager:ListSecrets` (and optionally
+  `secretsmanager:BatchGetSecretValue` to reduce API call count for up to 20
+  secrets per batch, subject to same-region and `VersionStage`-only constraints).
+  Existing deployments only grant `secretsmanager:GetSecretValue`, so discovery
+  must remain strictly **opt-in** and document the additional IAM permissions.
+- **Key-prefix mapping:** needs clear, predictable rules for mapping discovered
+  secret names (which often contain `/` paths) into configuration key prefixes,
+  along with key-transformer interaction.
+- **Partial failure routing:** listing or batch-fetching multiple secrets can
+  fail per secret (e.g. `AccessDeniedException` or `DecryptionFailure` on one
+  entry). Error routing to `OnLoadException` / `OnReloadException` must make it
+  clear which secret failed.
+- **Reload semantics:** needs an explicit decision on whether reloads only
+  refresh secrets discovered at startup or re-run `ListSecrets` to pick up newly
+  added or deleted secrets.
+- **Billing impact:** `ListSecrets` and per-secret `GetSecretValue` /
+  `BatchGetSecretValue` calls are billed per API request, especially when
+  combined with polling watchers; needs an ADR before implementation.
 
 ---
 
 ## Out of scope (recorded so we stop re-litigating)
 
-- **YAML** — needs YamlDotNet, which conflicts with ADR-0002's
+- **YAML** — needs YamlDotNet, which conflicts with
+  [ADR-0002](../adr/0002-minimal-dependency-footprint.md)'s
   no-additional-dependencies stance. If real demand appears, ship a companion
   package (e.g. `W4k.Extensions.Configuration.Aws.SecretsManager.Yaml`)
   implementing the same processor contracts.

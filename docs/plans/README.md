@@ -25,24 +25,19 @@ unrelated tasks into one commit.
 
 | File | Scope |
 | --- | --- |
-| [correctness.md](correctness.md) | Bugs and latent defects. Highest priority. |
 | [api-surface.md](api-surface.md) | Public API shape, usability, deprecations. |
-| [performance.md](performance.md) | Latency, allocations, AWS call count. |
 | [features.md](features.md) | New capabilities. |
-| [documentation.md](documentation.md) | README / XML doc gaps. Cheap wins. |
 
 ## Versioning notes
 
-- The package targets `net10.0;net11.0` (see
-  [ADR-0018](../adr/0018-target-frameworks-v3.md)) and has
-  `EnablePackageValidation` with `PackageValidationBaselineVersion` set to
-  the latest published release.
-  Any public API removal or signature change needs a major version bump,
+- The `3.x` line (`v3.1.0`) is published, targeting `net10.0;net11.0` (see
+  [ADR-0018](../adr/0018-target-frameworks-v3.md)), with
+  `EnablePackageValidation` against the published `3.x` baseline
+  (`PackageValidationBaselineVersion`).
+  Any public API removal or signature change needs a major version bump (`4.0.0`),
   plus an entry in `CompatibilitySuppressions.xml` for each intended break
   (generate it via `dotnet pack /p:GenerateCompatibilitySuppressionFile=true`).
-- Tasks tagged **`v3`** must not ship in a 2.x release. With the 3.0.0 major
-  bump already taken by the target-framework change, `v3`-tagged tasks are
-  no longer blocked by versioning.
+- Tasks tagged **`v4`** are breaking and must not ship in `3.x`; wait for `4.0.0`.
 - Behavioural changes that do not alter signatures will *not* be caught by
   package validation. Call them out in release notes explicitly.
 
