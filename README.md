@@ -1,6 +1,6 @@
 # W4k.Extensions.Configuration.Aws.SecretsManager
 
-![W4k.Either Build](https://github.com/wdolek/w4k-extensions-configuration-aws-secretsmanager/workflows/Build%20and%20test/badge.svg)
+![Build and test](https://github.com/wdolek/w4k-extensions-configuration-aws-secretsmanager/workflows/Build%20and%20test/badge.svg)
 [![GitHub Release](https://img.shields.io/github/release/wdolek/w4k-extensions-configuration-aws-secretsmanager.svg)](https://github.com/wdolek/w4k-extensions-configuration-aws-secretsmanager/releases)
 [![NuGet Version](https://img.shields.io/nuget/v/W4k.Extensions.Configuration.Aws.SecretsManager.svg)](https://www.nuget.org/packages/W4k.Extensions.Configuration.Aws.SecretsManager/)
 
@@ -10,7 +10,7 @@ Using this provider, you can load secrets from AWS Secrets Manager and bind them
 all features of Options pattern (`IOptions<T>`).
 
 The provider supports **refreshing secrets** (by polling, it's possible to provide your own mechanism)
-and **custom secret processing** (which allows parsing formats other than JSON when using binary secrets).
+and **custom secret processing** (built-in JSON and plain-text processors, plus extensibility for other formats).
 
 ## Installation
 
@@ -116,16 +116,6 @@ builder.Configuration.AddSecretsManager(
 
 It is possible to distinguish between error happening during _load_ and _reload_ (when enabled) operation
 by using `OnLoadException` and `OnReloadException` respectively.
-
-```csharp
-// ignore exception (do not throw)
-builder.Configuration.AddSecretsManager(
-    "my-secret-secrets",
-    source => source
-        .OnLoadException(ctx => { ctx.Ignore = true; })
-        .OnReloadException(ctx => { ctx.Ignore = true; }));
-```
-
 Callbacks receive `SecretsManagerExceptionContext` which can be examined to decide whether to ignore the exception or not by flagging its `Ignore` property. 
 
 ### Secret Version
@@ -193,7 +183,7 @@ The secret value is used as-is - trailing newlines are preserved - and key trans
 In order to support other scenarios, it is possible to specify custom secret processor:
 
 ```csharp
-// implements `ISecretsProcessor`
+// implements `ISecretProcessor`
 builder.Configuration.AddSecretsManager(
     "my-secret-secrets",
     source => source.WithProcessor(new MyCustomSecretProcessor()));
@@ -266,6 +256,20 @@ reload and to every subsequent one):
 ```csharp
 source => source.WithPollingWatcher(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(30));
 ```
+
+> [!WARNING]
+> `SecretsManagerPollingWatcher` does **not** swallow exceptions from `Reload()`. If a background
+> reload fails (e.g. transient AWS error or timeout) and `OnReloadException` does not set
+> `ctx.Ignore = true`, the unhandled exception escapes on a timer thread and terminates the process.
+> Configure `OnReloadException` alongside the polling watcher:
+>
+> ```csharp
+> builder.Configuration.AddSecretsManager(
+>     "my-secret-secrets",
+>     source => source
+>         .WithPollingWatcher(TimeSpan.FromMinutes(5))
+>         .OnReloadException(ctx => ctx.Ignore = true));
+> ```
 
 When refreshing secrets, use `IOptionsSnapshot<T>` or `IOptionsMonitor<T>` instead of just `IOptions<T>`.
 For more details about _Options pattern_, see official documentation [Options pattern in ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/configuration/options).

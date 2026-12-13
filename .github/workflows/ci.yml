@@ -35,3 +35,6 @@ jobs:
 
     - name: Test
       run: dotnet test tests/W4k.Extensions.Configuration.Aws.SecretsManager.Tests/W4k.Extensions.Configuration.Aws.SecretsManager.Tests.csproj --no-build --configuration Release
+
+    - name: Pack (validate package)
+      run: dotnet pack src/W4k.Extensions.Configuration.Aws.SecretsManager/ --no-build --configuration Release
