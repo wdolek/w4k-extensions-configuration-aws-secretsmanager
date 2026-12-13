@@ -278,10 +278,17 @@ Refer to the [AWS Secrets Manager pricing](https://aws.amazon.com/secrets-manage
 
 #### Lifetime
 
-Disposing the configuration root (or the host owning it) disposes the provider, cancelling any secret fetch in progress and stopping the watcher (without waiting for already-running loads or reloads to finish):
+Disposing the configuration root (or the host owning it) disposes the provider, cancelling any secret fetch in progress and stopping the watcher without waiting for already-running loads or reloads to finish. Once disposed, `Reload()` is a no-op and `Load()` throws `ObjectDisposedException`.
 
-- Watchers configured via `WithPollingWatcher(...)` are owned by the library, and are both stopped (if started) and disposed.
-- Watchers supplied via `WithConfigurationWatcher(...)` or `ConfigurationWatcher` remain owned by the caller — the provider stops them if started, but does not dispose them.
+Who disposes the watcher itself depends on who created it:
+
+| Watcher set via                 | Owner   | On disposal                           |
+|---------------------------------|---------|---------------------------------------|
+| `WithPollingWatcher(...)`       | library | stopped (if started) and disposed     |
+| `WithConfigurationWatcher(...)` | caller  | stopped (if started), not disposed    |
+| `ConfigurationWatcher` property | caller  | stopped (if started), not disposed    |
+
+Setting a watcher replaces any previously configured watcher on the source, and assigning `ConfigurationWatcher` or calling `WithConfigurationWatcher(...)` switches ownership to the caller. The watcher is captured when the provider is created — changing `ConfigurationWatcher` afterwards has no effect on an existing provider. Single-provider watchers such as `SecretsManagerPollingWatcher` must not be shared across multiple sources; prefer `WithPollingWatcher(...)` for library-managed polling.
 
 ### Last load state
 

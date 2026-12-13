@@ -10,6 +10,12 @@ namespace W4k.Extensions.Configuration.Aws.SecretsManager;
 /// <summary>
 /// AWS Secrets Manager configuration provider.
 /// </summary>
+/// <remarks>
+/// Disposing the provider (which configuration roots do on their own disposal) cancels any secret fetch in progress
+/// and stops the configuration watcher. A watcher created by the library (via
+/// <see cref="SecretsManagerConfigurationBuilder.WithPollingWatcher(TimeSpan)"/>) is also disposed;
+/// a caller-supplied watcher is only stopped.
+/// </remarks>
 public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider, ISecretsManagerConfigurationProvider, IDisposable
 {
     private const string SecretIdTagName = "aws.secretsmanager.secret.id";
@@ -76,6 +82,10 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
     /// <summary>
     /// Stops the configuration watcher and cancels any secret fetch in progress.
     /// </summary>
+    /// <remarks>
+    /// Disposal is final and idempotent, and does not wait for an in-flight load or reload to finish.
+    /// The watcher is stopped only if it was started by this provider, and disposed only if created by the library.
+    /// </remarks>
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
@@ -119,9 +129,7 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             activity?.SetTag(VersionIdTagName, secret.VersionId);
 
             var data = secretProcessor.GetConfigurationData(Source, secret.Value);
-            PublishData(versionId: secret.VersionId, data: data);
-
-            OnReload();
+            SetData(versionId: secret.VersionId, data: data);
 
             activity?
                 .AddEvent(new ActivityEvent("loaded"))
@@ -130,7 +138,10 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             logger.SecretLoaded(secretName, secret.VersionId);
 
             // requires initial load to succeed (even when secret is optional)
-            _watcher?.EnsureStarted(this);
+            if (!IsDisposed)
+            {
+                _watcher?.EnsureStarted(this);
+            }
         }
         catch (Exception ex)
         {
@@ -201,8 +212,7 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             }
 
             var data = secretProcessor.GetConfigurationData(Source, secret.Value);
-            PublishData(versionId: secret.VersionId, data: data);
-            OnReload();
+            SetData(versionId: secret.VersionId, data: data);
 
             MeterDescriptors.Reloads.Add(1, secretIdTag);
 
@@ -265,11 +275,13 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
             .GetResult();
     }
 
-    private void PublishData(string versionId, Dictionary<string, string?> data)
+    private void SetData(string versionId, Dictionary<string, string?> data)
     {
         Volatile.Write(ref _currentSecretVersionId, versionId);
         Volatile.Write(ref _lastLoadedUtcTicks, DateTimeOffset.UtcNow.UtcTicks);
         Data = data;
+
+        OnReload();
     }
 }
 

@@ -418,10 +418,10 @@ Two latent defects are fixed alongside it:
    external watcher calls.
 3. **`SecretsManagerConfigurationProvider`:** implements `IDisposable`, cancels
    any in-flight fetch via a cancel-only `_disposeCts`, disposes `_watcher`,
-   ignores post-disposal reloads, separates `Load()` publication from
-   notification so pre-publication disposal throws a clean provider
-   `ObjectDisposedException`, and resets `_reloadInProgress` in an outer
-   `try/finally`.
+   ignores post-disposal reloads (discarding late fetches and suppressing
+   disposal-triggered `OperationCanceledException`), throws
+   `ObjectDisposedException` on `Load()` after disposal, skips watcher startup
+   when disposed, and resets `_reloadInProgress` in an outer `try/finally`.
 4. **`SecretsManagerPollingWatcher`:** synchronizes `StartWatching`,
    `StopWatching`, `Dispose`, `DisposeAsync` and `Reschedule` under a `Lock`,
    throwing `ObjectDisposedException` if started after disposal.

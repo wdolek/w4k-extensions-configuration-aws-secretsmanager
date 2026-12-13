@@ -53,16 +53,16 @@ service provider. Because `SecretsManagerConfigurationProvider` was not
   - A cancel-only `CancellationTokenSource` cancels in-flight fetches before
     stopping the watcher, unblocking custom watchers whose `StopWatching()`
     joins an active reload worker.
-- **Post-disposal and `Load()` outcome handling:**
-  - After disposal, `Reload()` is a silent no-op and failures observed by an
-    in-flight reload after disposal are ignored.
-  - `Load()` after disposal throws `ObjectDisposedException`. In-flight `Load()`
-    separates data publication from subsequent notification/reporting: if
-    disposal interrupts or prevents publication (including when `OnLoadException`
-    disposes the provider and ignores the failure), `Load()` throws a clean
-    provider `ObjectDisposedException` with no inner exception; once data is
-    published, a notification that disposes the provider and throws returns
-    normally.
+- **Post-disposal and in-flight outcome handling:**
+  - After disposal, `Reload()` is a silent no-op. An in-flight `Reload()`
+    discards a fetched secret if the provider was disposed before processing,
+    and suppresses `OperationCanceledException` caused by disposal cancellation;
+    other exceptions continue through normal reload error handling rather than
+    being silently hidden.
+  - `Load()` after disposal throws `ObjectDisposedException`. An in-flight
+    `Load()` is not special-cased beyond cancelling its fetch token (which flows
+    through normal load error handling) and skipping watcher startup once the
+    provider is disposed.
 - **`SecretsManagerPollingWatcher` serializes lifecycle operations.**
   `StartWatching`, `StopWatching`, `Dispose`, `DisposeAsync` and timer
   rescheduling synchronize on an internal lock; `StartWatching` after disposal

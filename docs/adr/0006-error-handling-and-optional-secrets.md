@@ -57,7 +57,7 @@ Default behaviour is to throw, i.e. fail fast at startup.
   catch site without unwrapping `InnerException`.
 
 > **Amendment (see [ADR-0019](0019-provider-disposal-stops-its-watcher.md)):**
-> once the provider is disposed, `Reload()` is a no-op and failures observed by
-> an in-flight reload after disposal are ignored rather than logged, counted or
-> passed to `OnReloadException`. `Load()` called on or interrupted by a disposed
-> provider throws `ObjectDisposedException`.
+> once the provider is disposed, `Reload()` is a no-op and disposal-triggered
+> cancellation (`OperationCanceledException`) of an in-flight reload is
+> suppressed rather than logged, counted or passed to `OnReloadException`.
+> `Load()` called on a disposed provider throws `ObjectDisposedException`.

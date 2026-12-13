@@ -74,7 +74,9 @@ public sealed class SecretsManagerConfigurationSource : IConfigurationSource
     /// </summary>
     /// <remarks>
     /// A watcher assigned here is owned by the caller: the provider stops it when disposed,
-    /// but does not dispose the watcher itself.
+    /// but does not dispose the watcher itself. Assigning a watcher replaces any previously
+    /// configured watcher and transfers ownership to the caller. The watcher is captured when
+    /// the provider is created; changing this property afterwards has no effect on an existing provider.
     /// </remarks>
     public IConfigurationWatcher? ConfigurationWatcher
     {
@@ -306,8 +308,16 @@ public sealed class SecretsManagerConfigurationBuilder
     /// Sets <see cref="IConfigurationWatcher"/> to watch for configuration changes.
     /// </summary>
     /// <remarks>
-    /// A watcher passed here is owned by the caller: the provider stops it when disposed,
-    /// but does not dispose the watcher itself.
+    /// <para>
+    /// A watcher passed here is owned by the caller: the provider calls
+    /// <see cref="IConfigurationWatcher.StopWatching"/> when disposed, but does not dispose the watcher itself.
+    /// </para>
+    /// <para>
+    /// Calling this method replaces any previously configured watcher on the source and switches ownership to the caller.
+    /// Watcher instances such as <see cref="SecretsManagerPollingWatcher"/> are bound to a single provider
+    /// and must not be shared across multiple sources; prefer <see cref="WithPollingWatcher(TimeSpan)"/>
+    /// for library-managed polling.
+    /// </para>
     /// </remarks>
     /// <param name="configurationWatcher">Configuration watcher.</param>
     /// <returns>Current builder instance.</returns>
@@ -324,7 +334,8 @@ public sealed class SecretsManagerConfigurationBuilder
     /// Sets <see cref="SecretsManagerPollingWatcher"/> to periodically watch for configuration changes.
     /// </summary>
     /// <remarks>
-    /// The created polling watcher is owned by the library and is stopped and disposed when the provider is disposed.
+    /// The created <see cref="SecretsManagerPollingWatcher"/> is owned by the library and is stopped and disposed
+    /// when the provider is disposed. Calling this method replaces any previously configured watcher.
     /// </remarks>
     /// <param name="pollingInterval">Polling interval.</param>
     /// <returns>Current builder instance.</returns>
@@ -339,7 +350,8 @@ public sealed class SecretsManagerConfigurationBuilder
     /// Sets <see cref="SecretsManagerPollingWatcher"/> to periodically watch for configuration changes.
     /// </summary>
     /// <remarks>
-    /// The created polling watcher is owned by the library and is stopped and disposed when the provider is disposed.
+    /// The created <see cref="SecretsManagerPollingWatcher"/> is owned by the library and is stopped and disposed
+    /// when the provider is disposed. Calling this method replaces any previously configured watcher.
     /// </remarks>
     /// <param name="pollingInterval">Polling interval.</param>
     /// <param name="timeProvider">Time provider.</param>
@@ -356,7 +368,8 @@ public sealed class SecretsManagerConfigurationBuilder
     /// Sets <see cref="SecretsManagerPollingWatcher"/> to periodically watch for configuration changes.
     /// </summary>
     /// <remarks>
-    /// The created polling watcher is owned by the library and is stopped and disposed when the provider is disposed.
+    /// The created <see cref="SecretsManagerPollingWatcher"/> is owned by the library and is stopped and disposed
+    /// when the provider is disposed. Calling this method replaces any previously configured watcher.
     /// </remarks>
     /// <param name="pollingInterval">Polling interval.</param>
     /// <param name="maxJitter">Maximum positive jitter applied to the polling interval.</param>
@@ -372,7 +385,8 @@ public sealed class SecretsManagerConfigurationBuilder
     /// Sets <see cref="SecretsManagerPollingWatcher"/> to periodically watch for configuration changes.
     /// </summary>
     /// <remarks>
-    /// The created polling watcher is owned by the library and is stopped and disposed when the provider is disposed.
+    /// The created <see cref="SecretsManagerPollingWatcher"/> is owned by the library and is stopped and disposed
+    /// when the provider is disposed. Calling this method replaces any previously configured watcher.
     /// </remarks>
     /// <param name="pollingInterval">Polling interval.</param>
     /// <param name="maxJitter">Maximum positive jitter applied to the polling interval.</param>

@@ -428,6 +428,155 @@ public class SecretsManagerConfigurationProviderDisposalShould
         await Assert.That(provider.CurrentVersionId).IsEqualTo(SecondSecret.VersionId);
     }
 
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    [Arguments(2)]
+    [Arguments(3)]
+    public async Task DisposePollingWatcherForAllBuilderOverloads(int overload)
+    {
+        // arrange
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var client = new FakeSecretsClient((_, _) => Task.FromResult(FirstSecret));
+        var builder = new SecretsManagerConfigurationBuilder("le-secret")
+            .WithSecretsManager(client);
+
+        _ = overload switch
+        {
+            0 => builder.WithPollingWatcher(Interval),
+            1 => builder.WithPollingWatcher(Interval, time),
+            2 => builder.WithPollingWatcher(Interval, TimeSpan.FromSeconds(5)),
+            3 => builder.WithPollingWatcher(Interval, TimeSpan.FromSeconds(5), time),
+            _ => throw new ArgumentOutOfRangeException(nameof(overload)),
+        };
+
+        var source = builder.Build();
+        var watcher = source.ConfigurationWatcher as SecretsManagerPollingWatcher;
+        await Assert.That(watcher).IsNotNull();
+
+        var provider = new SecretsManagerConfigurationProvider(source);
+        provider.Load();
+
+        // act
+        provider.Dispose();
+
+        // assert
+        await Assert.That(() => watcher!.StartWatching(provider)).ThrowsExactly<ObjectDisposedException>();
+    }
+
+    [Test]
+    public async Task NotStartPollingWhenWatcherIsClearedBeforeProviderCreation()
+    {
+        // arrange
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var client = new FakeSecretsClient((_, _) => Task.FromResult(FirstSecret));
+        var source = new SecretsManagerConfigurationBuilder("le-secret")
+            .WithSecretsManager(client)
+            .WithPollingWatcher(Interval, time)
+            .Build();
+
+        source.ConfigurationWatcher = null;
+
+        // act
+        using var provider = new SecretsManagerConfigurationProvider(source);
+        provider.Load();
+        time.Advance(Interval * 3);
+
+        // assert
+        await Assert.That(client.Calls).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task AllowCrossThreadReloadDuringWatcherStart()
+    {
+        // arrange
+        var watcher = new WatcherLifetimeShould.RecordingWatcher
+        {
+            OnStart = p => Task.Run(p.Reload).WaitAsync(HangGuard).GetAwaiter().GetResult(),
+        };
+
+        var client = new FakeSecretsClient((call, _) => Task.FromResult(call == 1 ? FirstSecret : SecondSecret));
+        var source = new SecretsManagerConfigurationSource
+        {
+            SecretName = "le-secret",
+            SecretsManager = client,
+            ConfigurationWatcher = watcher,
+        };
+
+        using var provider = new SecretsManagerConfigurationProvider(source);
+
+        // act
+        await Task.Run(provider.Load).WaitAsync(HangGuard);
+
+        // assert
+        await Assert.That(client.Calls).IsEqualTo(2);
+        await Assert.That(provider.CurrentVersionId).IsEqualTo(SecondSecret.VersionId);
+        await Assert.That(provider.TryGet("Key", out var value)).IsTrue();
+        await Assert.That(value).IsEqualTo("two");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ReleaseWatcherWhenCancellationCallbackThrowsDuringDispose(bool libraryOwned)
+    {
+        // arrange
+        var fetchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFetch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var client = new FakeSecretsClient(async (call, ct) =>
+        {
+            if (call == 1)
+            {
+                return FirstSecret;
+            }
+
+            await using var registration = ct.Register(() => throw new InvalidOperationException("cancel callback failed"));
+            fetchEntered.TrySetResult();
+
+            await releaseFetch.Task.WaitAsync(HangGuard);
+            throw new OperationCanceledException(ct);
+        });
+
+        var watcher = new WatcherLifetimeShould.RecordingWatcher();
+        var source = new SecretsManagerConfigurationSource
+        {
+            SecretName = "le-secret",
+            SecretsManager = client,
+        };
+
+        if (libraryOwned)
+        {
+            source.SetOwnedConfigurationWatcher(watcher);
+        }
+        else
+        {
+            source.ConfigurationWatcher = watcher;
+        }
+
+        var provider = new SecretsManagerConfigurationProvider(source);
+        provider.Load();
+
+        var reloadTask = Task.Run(provider.Reload);
+        await fetchEntered.Task.WaitAsync(HangGuard);
+
+        // act
+        try
+        {
+            await Assert.That(() => provider.Dispose()).ThrowsExactly<AggregateException>();
+        }
+        finally
+        {
+            releaseFetch.TrySetResult();
+        }
+
+        await reloadTask.WaitAsync(HangGuard);
+
+        // assert
+        await Assert.That(watcher.StopCalls).IsEqualTo(1);
+        await Assert.That(watcher.DisposeCalls).IsEqualTo(libraryOwned ? 1 : 0);
+    }
+
     private sealed class FakeSecretsClient : AmazonSecretsManagerClient
     {
         private readonly Func<int, CancellationToken, Task<GetSecretValueResponse>> _handler;
