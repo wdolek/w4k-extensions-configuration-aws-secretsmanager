@@ -28,8 +28,11 @@ internal sealed class JsonElementTokenizer : IConfigurationTokenizer<JsonElement
                 break;
 
             case JsonValueKind.True:
+                yield return KeyValuePair.Create<string, string?>(prefix, bool.TrueString);
+                break;
+
             case JsonValueKind.False:
-                yield return KeyValuePair.Create(prefix, input.GetBoolean().ToString())!;
+                yield return KeyValuePair.Create<string, string?>(prefix, bool.FalseString);
                 break;
 
             case JsonValueKind.Object:
@@ -87,5 +90,5 @@ internal sealed class JsonElementTokenizer : IConfigurationTokenizer<JsonElement
     private static string ComposeKey(string prefix, int key) =>
         string.IsNullOrEmpty(prefix)
             ? key.ToString(NumberFormatInfo.InvariantInfo)
-            : $"{prefix}{ConfigurationPath.KeyDelimiter}{key}";
+            : string.Create(CultureInfo.InvariantCulture, $"{prefix}{ConfigurationPath.KeyDelimiter}{key}");
 }

@@ -60,10 +60,11 @@ public class SecretProcessor<T> : ISecretProcessor
         }
 
         var data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var keyTransformers = source.GetKeyTransformers();
         foreach (var (key, value) in _tokenizer.Tokenize(secretValue, source.ConfigurationKeyPrefix))
         {
             var transformedKey = key;
-            foreach (var transformer in source.GetKeyTransformers())
+            foreach (var transformer in keyTransformers)
             {
                 transformedKey = transformer.Transform(transformedKey);
             }
