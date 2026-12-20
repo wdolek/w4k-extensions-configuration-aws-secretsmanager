@@ -13,8 +13,6 @@ namespace W4k.Extensions.Configuration.Aws.SecretsManager;
 [SuppressMessage("ReSharper", "RedundantNullableFlowAttribute", Justification = "Consumers of library may not have nullable reference types enabled.")]
 public sealed class SecretsManagerConfigurationSource : IConfigurationSource
 {
-    private static readonly IConfigurationKeyTransformer[] DefaultKeyTransformersSnapshot = [KeyDelimiterTransformer.Instance];
-
     private bool _built;
     private IConfigurationWatcher? _ownedWatcher;
 
@@ -150,9 +148,7 @@ public sealed class SecretsManagerConfigurationSource : IConfigurationSource
         LoggerFactory ??= NullLoggerFactory.Instance;
 
         // snapshot key transformers; mutating the list after the source is built has no effect
-        KeyTransformersSnapshot = KeyTransformers is [var single] && ReferenceEquals(single, KeyDelimiterTransformer.Instance)
-            ? DefaultKeyTransformersSnapshot
-            : KeyTransformers.ToArray();
+        KeyTransformersSnapshot = KeyTransformers.ToArray();
 
         return new SecretsManagerConfigurationProvider(this);
     }
