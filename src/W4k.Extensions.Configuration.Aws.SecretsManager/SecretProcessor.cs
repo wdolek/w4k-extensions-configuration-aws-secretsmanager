@@ -1,5 +1,4 @@
-﻿using System.Text.Json;
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using W4k.Extensions.Configuration.Aws.SecretsManager.Json;
 
 namespace W4k.Extensions.Configuration.Aws.SecretsManager;
@@ -12,10 +11,7 @@ public static class SecretsProcessor
     /// <summary>
     /// Processor of JSON secrets.
     /// </summary>
-    public static readonly ISecretProcessor Json =
-        new SecretProcessor<JsonElement>(
-            new JsonElementParser(),
-            new JsonElementTokenizer());
+    public static readonly ISecretProcessor Json = new JsonSecretProcessor();
 
     /// <summary>
     /// Processor of plain text secrets, places the whole secret string under configuration key prefix.
@@ -60,10 +56,11 @@ public class SecretProcessor<T> : ISecretProcessor
         }
 
         var data = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var keyTransformers = source.GetKeyTransformers();
         foreach (var (key, value) in _tokenizer.Tokenize(secretValue, source.ConfigurationKeyPrefix))
         {
             var transformedKey = key;
-            foreach (var transformer in source.GetKeyTransformers())
+            foreach (var transformer in keyTransformers)
             {
                 transformedKey = transformer.Transform(transformedKey);
             }
