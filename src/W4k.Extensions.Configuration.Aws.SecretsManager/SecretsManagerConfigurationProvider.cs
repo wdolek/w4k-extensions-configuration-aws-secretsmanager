@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.ExceptionServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using W4k.Extensions.Configuration.Aws.SecretsManager.Diagnostics;
@@ -252,14 +251,10 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
 
         if (!ignore)
         {
-            var envelopeException = new SecretRetrievalException(
+            throw new SecretRetrievalException(
                 $"Failed to fetch secret '{Source.SecretName}'",
                 Source.SecretName,
                 exception);
-
-            var exceptionDispatchInfo = ExceptionDispatchInfo.Capture(envelopeException);
-
-            exceptionDispatchInfo.Throw();
         }
     }
 
