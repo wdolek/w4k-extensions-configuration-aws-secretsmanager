@@ -264,6 +264,17 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
         cts.CancelAfter(Source.Timeout);
 
+        // avoid Task.Run allocations and a ThreadPool hop when there is no SynchronizationContext to deadlock on
+        if (SynchronizationContext.Current is null)
+        {
+            cts.Token.ThrowIfCancellationRequested();
+            return _secretFetcher
+                .GetSecret(secretName, secretVersion, cts.Token)
+                .GetAwaiter()
+                .GetResult();
+        }
+
+        // offload to the ThreadPool so an active SynchronizationContext cannot deadlock on sync-over-async
         return Task
             .Run(() => _secretFetcher.GetSecret(secretName, secretVersion, cts.Token), cts.Token)
             .GetAwaiter()
