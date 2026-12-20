@@ -64,3 +64,11 @@ Additional choices specific to this library:
 > its own. The built-in `PlainTextSecretProcessor` now covers the common
 > single-value case without a custom processor; anything else still requires
 > implementing `ISecretProcessor` ([ADR-0003](0003-pluggable-secret-processing.md)).
+
+> **Amendment (3.2.0, PR #50):** `JsonElementParser` and `JsonElementTokenizer`
+> were replaced by the internal `JsonSecretProcessor`, which keeps
+> `JsonDocument` alive across a direct recursive traversal (returning rented
+> `ArrayPool` buffers on dispose without `RootElement.Clone()`), avoids
+> recursive `yield return` iterators, reuses `bool.TrueString`/`bool.FalseString`,
+> and formats all array-index segments with `CultureInfo.InvariantCulture`. All
+> flattening semantics above remain unchanged.

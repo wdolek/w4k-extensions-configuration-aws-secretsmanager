@@ -40,7 +40,7 @@ jobs:
       run: dotnet restore
 
     - name: Build
-      run: dotnet build --no-restore --configuration Release
+      run: dotnet build --no-restore --configuration Release -p:Version=${{ github.event.inputs.version }}
 
     - name: Test
       run: dotnet test tests/W4k.Extensions.Configuration.Aws.SecretsManager.Tests/W4k.Extensions.Configuration.Aws.SecretsManager.Tests.csproj --no-build --configuration Release
