@@ -75,7 +75,7 @@ internal sealed class SecretFetcher
     }
 }
 
-internal sealed class SecretValue
+internal readonly struct SecretValue
 {
     public SecretValue(string versionId, string value)
     {
