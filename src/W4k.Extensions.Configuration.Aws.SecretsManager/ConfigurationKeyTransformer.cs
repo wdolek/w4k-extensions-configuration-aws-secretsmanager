@@ -20,6 +20,8 @@ public interface IConfigurationKeyTransformer
 /// </summary>
 public sealed class KeyDelimiterTransformer : IConfigurationKeyTransformer
 {
+    internal static KeyDelimiterTransformer Instance { get; } = new();
+
     /// <inheritdoc/>
     public string Transform(string key) => key.Replace("__", ConfigurationPath.KeyDelimiter);
 }
