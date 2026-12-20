@@ -30,7 +30,7 @@ unrelated tasks into one commit.
 
 ## Versioning notes
 
-- The `3.x` line (`v3.1.0`) is published, targeting `net10.0;net11.0` (see
+- The `3.x` line (`v3.2.0`) is published, targeting `net10.0;net11.0` (see
   [ADR-0018](../adr/0018-target-frameworks-v3.md)), with
   `EnablePackageValidation` against the published `3.x` baseline
   (`PackageValidationBaselineVersion`).

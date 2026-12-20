@@ -40,6 +40,13 @@ combined by the public `SecretProcessor<T>` helper. The default is
 `new SecretProcessor<JsonElement>(new JsonElementParser(), new JsonElementTokenizer())`,
 selected per source via `source.WithProcessor(...)`.
 
+> **Amendment (3.2.0, PR #50):** `SecretsProcessor.Json` now points to a
+> dedicated internal `JsonSecretProcessor : ISecretProcessor` instead of
+> `SecretProcessor<JsonElement>`, avoiding `JsonElement.Clone()` and recursive
+> `yield return` iterators. `SecretProcessor<T>`, `ISecretStringParser<TOut>`,
+> and `IConfigurationTokenizer<T>` remain public and unchanged for custom
+> formats.
+
 `SecretProcessor<T>` also owns the key-transformation step
 ([ADR-0005](0005-configuration-key-transformers.md)) and builds the resulting
 dictionary with `StringComparer.OrdinalIgnoreCase`, matching the case-insensitive
