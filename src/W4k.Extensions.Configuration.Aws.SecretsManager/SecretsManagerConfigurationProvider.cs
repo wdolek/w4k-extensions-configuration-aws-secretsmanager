@@ -264,6 +264,15 @@ public sealed class SecretsManagerConfigurationProvider : ConfigurationProvider,
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
         cts.CancelAfter(Source.Timeout);
 
+        if (SynchronizationContext.Current is null)
+        {
+            cts.Token.ThrowIfCancellationRequested();
+            return _secretFetcher
+                .GetSecret(secretName, secretVersion, cts.Token)
+                .GetAwaiter()
+                .GetResult();
+        }
+
         return Task
             .Run(() => _secretFetcher.GetSecret(secretName, secretVersion, cts.Token), cts.Token)
             .GetAwaiter()

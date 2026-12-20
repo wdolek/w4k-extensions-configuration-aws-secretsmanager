@@ -297,4 +297,54 @@ public class SecretsManagerConfigurationProviderShould
         await Assert.That(provider.CurrentVersionId).IsEqualTo(InitialSecretValueResponse.VersionId);
         await Assert.That(provider.LastLoadedAt).IsEqualTo(lastLoadedAt);
     }
+
+    [Test]
+    public async Task LoadWithoutDeadlockingWhenSynchronizationContextIsPresent()
+    {
+        // arrange
+        var secretsManagerStub = IAmazonSecretsManager.Mock();
+        secretsManagerStub
+            .GetSecretValueAsync(Any<GetSecretValueRequest>(), Any<CancellationToken>())
+            .Returns(async () =>
+            {
+                await Task.Yield();
+                return InitialSecretValueResponse;
+            });
+
+        var source = new SecretsManagerConfigurationSource { SecretName = "le-secret", SecretsManager = secretsManagerStub.Object };
+        var provider = new SecretsManagerConfigurationProvider(source);
+
+        var trackingContext = new TrackingSynchronizationContext();
+        var previousContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(trackingContext);
+
+        try
+        {
+            // act
+            provider.Load();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previousContext);
+        }
+
+        // assert
+        await Assert.That(trackingContext.PostCalls).IsEqualTo(0);
+        var hasKey = provider.TryGet("AppSettingsKey", out var value);
+        await Assert.That(hasKey).IsTrue();
+        await Assert.That(value).IsEqualTo("Value");
+    }
+
+    private sealed class TrackingSynchronizationContext : SynchronizationContext
+    {
+        private int _postCalls;
+
+        public int PostCalls => Volatile.Read(ref _postCalls);
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            Interlocked.Increment(ref _postCalls);
+            ThreadPool.QueueUserWorkItem(_ => d(state));
+        }
+    }
 }
